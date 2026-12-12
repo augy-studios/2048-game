@@ -62,6 +62,10 @@ async function call(method, path, body, timeoutMs) {
 export const api = {
   // Short timeout: a new game waits on this, and offline it plays unranked.
   newGame: (rules) => call("POST", "/api/game/new", { client_key: clientKey(), rules }, 4000),
+  // A network race: the host opens one and gets the seed; each guest takes a
+  // game of its own in it and does not (js/race.js, api/game/new.js).
+  newRace: (rules) => call("POST", "/api/game/new", { client_key: clientKey(), rules, race: true }, 4000),
+  joinRace: (rules, raceId) => call("POST", "/api/game/new", { client_key: clientKey(), rules, race_id: raceId }, 4000),
   finish: (gameId, details) => call("POST", "/api/game/finish", { game_id: gameId, client_key: clientKey(), ...details }),
   checkName: (name) => call("POST", "/api/leaderboard/name", { name }),
   submit: (gameId, name) => call("POST", "/api/leaderboard/submit", { game_id: gameId, name }),

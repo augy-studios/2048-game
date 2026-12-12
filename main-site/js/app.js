@@ -1,5 +1,6 @@
-// Page wiring: the theme modal (uwuapps-theme.md, section 6), settings, the
-// leaderboards, the update bar and the game (js/game.js).
+// Page wiring: the theme modal (docs/uwuapps-theme.md, section 6), settings, the
+// leaderboards, the update bar, the game (js/game.js) and network races
+// (js/race.js).
 
 import { COLOR_THEMES, applyColorTheme, applyMode, getStoredColorTheme, getStoredMode, getModePreference, initTheme } from "./theme.js";
 import { hydrateIcons, openModal, closeModal, closeTopModal } from "./ui.js";
@@ -8,6 +9,7 @@ import { initSettings } from "./settings.js";
 import { initLeaderboard } from "./leaderboard.js";
 import { initRanked } from "./ranked.js";
 import { initGame } from "./game.js";
+import { initRace } from "./race.js";
 
 function buildThemeModal() {
   const grid = document.getElementById("swatchGrid");
@@ -109,6 +111,7 @@ function boot() {
   initLeaderboard();
   initRanked();
   initGame();
+  initRace();
   initUpdateBar();
 }
 

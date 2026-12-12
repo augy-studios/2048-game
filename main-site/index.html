@@ -79,6 +79,9 @@
             <h1 class="app-title">2048 Game</h1>
         </div>
         <div class="topbar-actions">
+            <button class="icon-btn" id="netBtn" type="button" aria-label="Race over the network">
+                <span data-icon="people"></span>
+            </button>
             <button class="icon-btn" id="boardBtn" type="button" aria-haspopup="dialog" aria-label="Leaderboard">
                 <span data-icon="trophy"></span>
             </button>
@@ -189,6 +192,108 @@
             <span class="touch-hint">Swipe on the board to slide the tiles.</span>
             Two equal tiles that touch join into one. Reach 2048, then keep going.
         </p>
+    </main>
+
+
+    <!-- A race over the network: two to four devices, one game each on the same seed. js/race.js drives it.
+         The solo game above is left as it was, and comes back when this closes. -->
+    <main class="race" id="raceView" hidden>
+        <section class="race-panel glass" id="raceChoose">
+            <h2 class="race-title">Race over the network</h2>
+            <p class="mode-note">
+                Two to four devices play the same game at once, each on its own board, and the
+                highest score wins. Your game in progress is kept and comes back afterwards.
+            </p>
+            <label for="raceName" class="modal-section-label">Your name in the race</label>
+            <input id="raceName" class="field" type="text" placeholder="Your name" maxlength="20"
+                autocomplete="nickname" spellcheck="false" enterkeyhint="done">
+            <button class="btn btn-primary" type="button" id="raceHostBtn">
+                <span data-icon="people"></span>Host a race
+            </button>
+            <form class="race-join" id="raceJoinForm" autocomplete="off" novalidate>
+                <label for="raceJoinCode" class="modal-section-label">Or join with a code</label>
+                <div class="name-form">
+                    <input id="raceJoinCode" class="field code-field" type="text" placeholder="Code" maxlength="9"
+                        autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go">
+                    <button class="btn btn-primary" type="submit">Join</button>
+                </div>
+            </form>
+            <button class="btn btn-quiet" type="button" id="raceBackBtn">Back to my game</button>
+        </section>
+
+        <section class="race-panel glass" id="raceLobby" hidden>
+            <h2 class="race-title">Race lobby</h2>
+            <div class="race-invite host-only">
+                <p class="code-big" id="raceCode"></p>
+                <div class="qr" id="raceQr"></div>
+                <p class="race-link"><a id="raceLink" target="_blank" rel="noopener"></a></p>
+                <div class="race-row">
+                    <button class="btn btn-quiet pill" type="button" id="raceCopyBtn"><span data-icon="copy"></span><span id="raceCopyLabel">Copy link</span></button>
+                    <button class="btn btn-quiet pill" type="button" id="raceNewCodeBtn"><span data-icon="refresh"></span>New code</button>
+                </div>
+            </div>
+            <p class="modal-section-label" id="raceCount"></p>
+            <ol class="race-players" id="raceLobbyPlayers"></ol>
+            <p class="mode-note guest-only">Waiting for the host to start the race.</p>
+            <div class="race-row">
+                <button class="btn btn-primary host-only" type="button" id="raceStartBtn">Start race</button>
+                <button class="btn btn-quiet" type="button" data-race-leave><span class="race-btn-label">Leave</span></button>
+            </div>
+            <p class="mode-note host-only" id="raceStartNote"></p>
+        </section>
+
+        <section class="race-play" id="racePlay" hidden>
+            <div class="race-scores">
+                <div class="score-box glass">
+                    <p class="score-label">Score</p>
+                    <p class="score-val" id="raceScore">0</p>
+                </div>
+                <div class="score-box glass">
+                    <p class="score-label">Top tile</p>
+                    <p class="score-val" id="raceTop">0</p>
+                </div>
+                <button class="btn btn-quiet pill race-stop" type="button" id="raceStopBtn" aria-label="Stop playing, ending your game">
+                    <span data-icon="stop"></span><span class="race-btn-label" id="raceStopLabel">Stop</span>
+                </button>
+            </div>
+            <div class="board-frame glass" id="raceFrame" role="img" aria-label="Your board"></div>
+            <p class="race-mine" id="raceMine" role="status" aria-live="polite"></p>
+            <ul class="race-others" id="raceOthers" aria-label="The other players"></ul>
+            <p class="play-hint">
+                <span class="kbd-hint">Arrow keys or W A S D.</span>
+                <span class="touch-hint">Swipe on your board.</span>
+                The host plays every move, so a move shows once it has been confirmed.
+            </p>
+        </section>
+
+        <section class="race-panel glass" id="raceOver" hidden>
+            <h2 class="race-title" id="raceOverTitle"></h2>
+            <ol class="race-standings" id="raceStandings"></ol>
+            <div class="seed-row" id="raceSeedRow" hidden>
+                <p class="seed-text">Seed <span class="seed-value" id="raceSeed"></span></p>
+            </div>
+            <div class="rank-area" id="raceRankArea" hidden>
+                <form class="name-form" id="raceSubmitForm" autocomplete="off" hidden>
+                    <label for="raceNameInput" class="visually-hidden">Leaderboard name</label>
+                    <input id="raceNameInput" class="field" type="text" placeholder="Your name" maxlength="20"
+                        autocomplete="nickname" spellcheck="false" enterkeyhint="done">
+                    <button id="raceSubmitBtn" class="btn btn-primary" type="submit">Add</button>
+                </form>
+                <p id="raceRankMsg" class="rank-msg" role="status" aria-live="polite"></p>
+                <button id="raceBoardBtn" class="btn btn-quiet" type="button">
+                    <span data-icon="trophy"></span>Leaderboard
+                </button>
+            </div>
+            <div class="race-row">
+                <button class="btn btn-primary host-only" type="button" id="raceRematchBtn">Rematch</button>
+                <button class="btn btn-quiet host-only" type="button" id="raceLobbyBtn">Back to the lobby</button>
+                <button class="btn btn-quiet" type="button" data-race-leave><span class="race-btn-label">Leave</span></button>
+            </div>
+            <p class="mode-note guest-only">The host can start a rematch on a new seed.</p>
+        </section>
+
+        <p class="race-status" id="raceStatus" role="status" aria-live="polite"></p>
+        <p class="race-status error" id="raceStale" role="status" hidden>No word from the host for a moment. The connection may have dropped.</p>
     </main>
 
     <footer class="foot">

@@ -5,7 +5,9 @@
 //
 // 1. sw.js calls skipWaiting() and clients.claim() only in its message
 //    handler, which is what keeps the update bar a question rather than a
-//    silent takeover (update-bar-spec.md).
+//    silent takeover (docs/update-bar-spec.md).
+//    It also never handles /api/ (seeds, the leaderboard, /api/turn) or a
+//    non-GET, so none of it is cached.
 // 2. Every file sw.js precaches exists, and every script under js/ is
 //    precached, or the game breaks offline.
 // 3. A game played with js/engine.js passes the server's replay check, and
@@ -41,6 +43,10 @@ if (handlerAt < 0) {
 }
 if (/cache\.addAll\s*\(/.test(sw)) fail("sw.js: cache.addAll() fails the whole install on one bad path");
 if (!/cache:\s*["']reload["']/.test(sw)) fail("sw.js: precache fetches do not pass cache: 'reload'");
+// Seeds, the leaderboard and /api/turn's relay credentials are never cached:
+// the worker lets every /api/ request and every non-GET through untouched.
+if (!/request\.method\s*!==\s*["']GET["']\s*\)\s*return/.test(sw)) fail("sw.js: non-GET requests (POST /api/turn) are not left to the network");
+if (!/pathname\.startsWith\(\s*["']\/api\/["']\s*\)\s*\)\s*return/.test(sw)) fail("sw.js: /api/ is not left to the network");
 if (!/const VERSION\s*=\s*["'][^"']+["']/.test(sw)) fail("sw.js: no VERSION constant, the trigger for the update bar");
 
 /* ---- 2. the precache list ---- */

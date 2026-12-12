@@ -1,5 +1,5 @@
 /* 2048 Game styles. The first part is the uwuapps theme system, copied from
-   uwuapps-theme.md section 1 unchanged; the game follows after it. */
+   docs/uwuapps-theme.md section 1 unchanged; the game follows after it. */
 
 /* ---- base ---- */
 * {
@@ -437,7 +437,7 @@ h1, h2 { font-weight: normal; }
 }
 
 /* ==========================================================================
-   Update prompt bar (update-bar-spec.md). Collapses through a 0fr grid row
+   Update prompt bar (docs/update-bar-spec.md). Collapses through a 0fr grid row
    so hiding it animates rather than snapping the page up.
    ========================================================================== */
 
@@ -870,6 +870,187 @@ h1, h2 { font-weight: normal; }
   .kbd-hint { display: none; }
   .touch-hint { display: inline; }
 }
+
+/* ---- network races (js/race.js) ---- */
+.race {
+  /* Everything on screen that is not your board: the scores, the other
+     players' boards and the hint under them. */
+  --chrome-h: 410px;
+  --board: min(calc(100vw - 28px), 440px, max(240px, calc(100vh - var(--chrome-h))));
+  --gap: calc(var(--board) * 0.03);
+  --cell: calc((var(--board) - 5 * var(--gap)) / 4);
+  --race-board: var(--board);
+
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 0 14px;
+}
+@supports (height: 100dvh) {
+  .race { --board: min(calc(100vw - 28px), 440px, max(240px, calc(100dvh - var(--chrome-h)))); }
+}
+.race-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  width: 100%;
+  max-width: 420px;
+  padding: 16px;
+  border-radius: 16px;
+}
+.btn .race-btn-label { margin-right: 0; }
+.race-stop { flex: none; min-width: 84px; }
+.race-stop:disabled { opacity: 0.4; transform: none; }
+.race-title { font-size: 1.3rem; color: var(--brand-ink); text-align: center; }
+.race-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.race-invite {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.code-big {
+  font-size: 2.6rem;
+  letter-spacing: 0.2em;
+  /* The letters are centred, not the space after the last one. */
+  padding-left: 0.2em;
+  color: var(--brand-ink);
+  -webkit-user-select: text;
+  user-select: text;
+}
+.code-field {
+  text-transform: uppercase;
+  letter-spacing: 0.15em;
+}
+.qr {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+}
+/* The code's own white border is its quiet zone; scanners need the white
+   whatever the theme, so these two do not follow it. */
+.qr svg {
+  display: block;
+  width: min(220px, 62vw);
+  height: auto;
+  border-radius: 12px;
+}
+.qr .qr-bg { fill: #ffffff; }
+.qr .qr-fg { fill: #000000; }
+.race-link {
+  max-width: 100%;
+  font-size: 0.8rem;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.race-players,
+.race-standings {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  list-style: none;
+}
+.race-players li,
+.race-standings li {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--surface-strong);
+  border: 1px solid var(--surface-border);
+  font-variant-numeric: tabular-nums;
+}
+.race-players li.away { opacity: 0.6; }
+.race-standings li.lead { border-color: var(--brand-ink); }
+.race-players small,
+.race-standings small { color: var(--muted-strong); }
+.race-status {
+  max-width: 420px;
+  font-size: 0.9rem;
+  color: var(--ink);
+  text-align: center;
+}
+.race-status:empty { display: none; }
+.race-status.error { color: var(--error); }
+
+.race-play {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.race-scores {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  width: var(--board);
+}
+.race-frame,
+#raceFrame {
+  position: relative;
+  width: var(--board);
+  height: var(--board);
+  padding: var(--gap);
+  border-radius: 16px;
+  touch-action: none;
+  -webkit-touch-callout: none;
+}
+.race-mine {
+  width: var(--board);
+  min-height: 1.2em;
+  font-size: 0.9rem;
+  color: var(--ink);
+  text-align: center;
+}
+.race-others {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  width: var(--board);
+  list-style: none;
+}
+.race-other {
+  --board: min(calc((var(--race-board) - 20px) / 3), 132px);
+  --gap: calc(var(--board) * 0.04);
+  --cell: calc((var(--board) - 5 * var(--gap)) / 4);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: var(--board);
+  font-size: 0.8rem;
+  color: var(--ink);
+  text-align: center;
+}
+.race-other .mini {
+  position: relative;
+  width: var(--board);
+  height: var(--board);
+  padding: var(--gap);
+  border-radius: 10px;
+}
+.race-other .cell,
+.race-other .tile { border-radius: 4px; transition: none; }
+.race-other .tile { animation: none !important; }
+.race-other.done .mini { opacity: 0.6; }
+.race-other-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.race-other-score { font-variant-numeric: tabular-nums; color: var(--muted-strong); }
 
 .foot {
   display: flex;

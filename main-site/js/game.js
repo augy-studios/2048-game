@@ -673,7 +673,8 @@ function typing(e) {
 }
 
 function onKey(e) {
-  if (e.altKey || document.body.classList.contains("modal-open") || typing(e)) return;
+  // A network race has the keys while it is on screen (js/race.js).
+  if (e.altKey || document.body.classList.contains("modal-open") || document.body.classList.contains("in-race") || typing(e)) return;
 
   // Ctrl+Z, Cmd+Z or U. Held down, it keeps stepping back.
   const key = e.key.toLowerCase();
@@ -744,6 +745,16 @@ function wireSwipes() {
     },
     { passive: false }
   );
+}
+
+/* ---- stepping aside ---- */
+
+// A network race takes over the screen (js/race.js). The game stays as it is,
+// saved after every move, and comes back when the race closes; all that has
+// to stop is anything running by itself.
+export function suspendGame() {
+  stopAutoplay();
+  if (replay?.playing) setReplayPlaying(false);
 }
 
 /* ---- start ---- */

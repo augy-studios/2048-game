@@ -6,17 +6,23 @@
 //
 //   navigation              the precached shell, network if absent
 //   /api/                   not intercepted: seeds and the leaderboard need
-//                           the network, and offline games play unranked
+//                           the network, and offline games play unranked.
+//                           Nor is /api/turn, a POST whose relay credentials
+//                           (docs/CFTURN-p2p-spec.md) are a spending token
+//                           that expires, never to be cached
+//   /join                   a join link: the precached shell, like "/"
 //   same origin assets      cache first
 //   Google Fonts            cache first, in a cache that outlives versions
-//   other cross origin      not intercepted (analytics, ads)
+//   other cross origin      not intercepted (analytics, ads, and the PeerJS
+//                           library from cdnjs, which pairing needs the
+//                           network for anyway)
 //
 // skipWaiting and clients.claim happen only when somebody presses Reload on
 // the update bar (js/update-bar.js), which posts "skip-waiting". The game in
 // progress is saved after every move, so the reload loses nothing.
 // scripts/check.mjs fails if either appears anywhere else.
 
-const VERSION = "2026-09-27.1";
+const VERSION = "2026-12-12.1";
 
 const CACHE = `uwu2048-${VERSION}`;
 // Kept across versions: the font does not change when the site does.
@@ -36,10 +42,15 @@ const ASSETS = [
   "/js/api.js",
   "/js/autoplay.js",
   "/js/autoplay-worker.js",
+  "/js/boardview.js",
   "/js/engine.js",
   "/js/game.js",
   "/js/icons.js",
   "/js/leaderboard.js",
+  "/js/net.js",
+  "/js/qr.js",
+  "/js/race.js",
+  "/js/racecore.js",
   "/js/ranked.js",
   "/js/settings.js",
   "/js/theme.js",
@@ -108,6 +119,7 @@ self.addEventListener("message", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const { request } = event;
+  // Anything but a GET, /api/turn included, goes straight to the network.
   if (request.method !== "GET") return;
 
   const url = new URL(request.url);
@@ -140,7 +152,8 @@ self.addEventListener("fetch", (event) => {
 // scripts and styles it was built with. Anything else tries the network and
 // falls back to the game when offline.
 async function navigate(request, url) {
-  if (url.pathname === "/" || url.pathname === "/index" || url.pathname === "/index.html") {
+  // "/join?id=CODE" is the same page: vercel.json rewrites it to "/".
+  if (url.pathname === "/" || url.pathname === "/join" || url.pathname === "/index" || url.pathname === "/index.html") {
     const shell = await caches.match("/", { cacheName: CACHE });
     if (shell) return shell;
   }
