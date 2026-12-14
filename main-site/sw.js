@@ -22,7 +22,7 @@
 // progress is saved after every move, so the reload loses nothing.
 // scripts/check.mjs fails if either appears anywhere else.
 
-const VERSION = "2026-12-14.3";
+const VERSION = "2026-12-14.4";
 
 const CACHE = `uwu2048-${VERSION}`;
 // Kept across versions: the font does not change when the site does.
@@ -52,6 +52,7 @@ const ASSETS = [
   "/js/leaderboard.js",
   "/js/matchmaking.js",
   "/js/net.js",
+  "/js/player-id.js",
   "/js/qr.js",
   "/js/race.js",
   "/js/racecore.js",

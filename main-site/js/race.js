@@ -49,6 +49,7 @@ import { BoardView } from "./boardview.js";
 import { initChat } from "./chat.js";
 import { cleanChat, CHAT_MAX } from "./chat-core.js";
 import { createChatHost } from "./chathost.js";
+import { getPlayerId, validPlayerId } from "./player-id.js";
 import { MatchSearch, formatWait, packMatch, readSavedMatch } from "./matchmaking.js";
 import { replay, topTile } from "./engine.js";
 import { suspendGame } from "./game.js";
@@ -89,6 +90,9 @@ const ACTIVE_KEY = "uwu2048.raceActive";
 // sessionStorage: the online match this tab is in, so a reload reopens it as
 // a party (js/matchmaking.js packMatch).
 const MATCH_KEY = "uwu2048.onlineMatch";
+// sessionStorage: the hidden ids of players this host removed (a JSON array,
+// at most 50), so a reload that hosts the same code keeps them out.
+const BANNED_PIDS_KEY = "uwu2048.bannedPids";
 // The size last picked for an online match.
 const MATCH_SIZE_KEY = "uwu2048.matchSize";
 // An online match host starts once the match is full, or after this long with
@@ -604,8 +608,9 @@ const seatOf = (peer) => H.seats.findIndex((s, i) => i > 0 && s.peer === peer);
 
 function guestJoined(peer, metadata) {
   const cid = cleanCid(metadata?.cid);
+  const pid = validPlayerId(metadata?.pid);
   const name = cleanName(metadata?.name);
-  if (H.chat.isBanned(peer, cid)) {
+  if (H.chat.isBanned(peer, cid, pid)) {
     // Removed by the host: told so, and not let back in this session.
     hostConn.send({ type: "kicked" }, peer);
     const link = hostConn.links.get(peer);
@@ -623,7 +628,7 @@ function guestJoined(peer, metadata) {
     if (name) H.seats[i].name = name;
     if (old) hostConn.drop(old);
   } else if (H.phase === "lobby" && H.seats.length < MAX_PLAYERS) {
-    H.seats.push({ sid: H.nextSid++, cid, name: name || `Player ${H.seats.length + 1}`, peer, connected: true, heard: Date.now(), ready: false });
+    H.seats.push({ sid: H.nextSid++, cid, pid, name: name || `Player ${H.seats.length + 1}`, peer, connected: true, heard: Date.now(), ready: false });
   } else {
     hostConn.send({ type: H.phase === "lobby" ? "full" : "started" }, peer);
     const link = hostConn.links.get(peer);
@@ -715,7 +720,8 @@ function hostKick(i) {
   const seat = H?.seats[i];
   if (!seat || i === 0) return;
   const peer = seat.peer;
-  H.chat.ban(peer, seat.cid);
+  H.chat.ban(peer, seat.cid, seat.pid);
+  session.set(BANNED_PIDS_KEY, JSON.stringify(H.chat.pids()));
   if (peer) {
     hostConn.send({ type: "kicked" }, peer);
     const link = hostConn.links.get(peer);
@@ -852,17 +858,33 @@ async function startHosting() {
   if (hostConn || role === "guest") return;
   role = "host";
   H = freshHost(ownName() || "Host");
+  let sameCode = false;
   if (match?.role === "host") {
     // An online match: exactly the matched code, and never the stored one.
     H.code = match.code;
     H.autoAt = Date.now() + MATCH_START_MS;
   } else if (resumed) {
     H.code = resumed.code;
+    sameCode = true;
   } else {
-    H.code = isValidCode(store.get(HOST_CODE_KEY)) ? normaliseCode(store.get(HOST_CODE_KEY)) : generateCode();
+    sameCode = isValidCode(store.get(HOST_CODE_KEY));
+    H.code = sameCode ? normaliseCode(store.get(HOST_CODE_KEY)) : generateCode();
     session.set(ACTIVE_KEY, JSON.stringify({ role: "host" }));
   }
+  // The same code again after a reload keeps its removed players out; a
+  // brand-new game starts with none.
+  if (sameCode) H.chat.restorePids(readBannedPids());
+  else session.remove(BANNED_PIDS_KEY);
   await connectHost();
+}
+
+function readBannedPids() {
+  try {
+    const list = JSON.parse(session.get(BANNED_PIDS_KEY) ?? "[]");
+    return Array.isArray(list) ? list.slice(0, 50) : [];
+  } catch {
+    return [];
+  }
 }
 
 async function connectHost() {
@@ -1226,7 +1248,7 @@ async function attempt(next) {
   try {
     await mine.connect(
       guestCode,
-      { cid: clientId(), name: ownName() },
+      { cid: clientId(), pid: getPlayerId(), name: ownName() },
       { iceServers, timeoutMs: mode === "relay" ? RELAY_TIMEOUT_MS : undefined }
     );
     store.set(LAST_CODE_KEY, guestCode);
@@ -1340,6 +1362,7 @@ function leave() {
   resumed = null;
   resumeJoin = null;
   session.remove(MATCH_KEY);
+  session.remove(BANNED_PIDS_KEY);
   if (role === "host") {
     stopHostConn();
     H = null;

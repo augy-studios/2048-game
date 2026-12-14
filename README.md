@@ -88,6 +88,8 @@ and is never sent to or stored on a server. It is gone when the race ends.
 - The host can remove a player from the lobby list or the chat panel. The player
   is told, and neither its connection nor its saved id is let back in until the
   host leaves.
+- Kicks also use a hidden random per-browser id, so a reload does not get round
+  them. The id is not the leaderboard key and never leaves the game connection.
 
 ## First setup
 

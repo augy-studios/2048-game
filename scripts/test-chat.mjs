@@ -73,4 +73,71 @@ test("a guest's chat message is believed only as text", () => {
   assert.equal(race.cleanGuestMessage({ type: "chat", text: "x".repeat(5000) }).text.length, 1000);
 });
 
+// ---- hidden player id ----
+
+const pidMod = await import("../main-site/js/player-id.js");
+const fakeStorage = (initial) => {
+  const m = new Map(initial ? [["uwugames.playerId", initial]] : []);
+  return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), m };
+};
+const freshModule = (n) => import(`../main-site/js/player-id.js?t=${n}`);
+
+{
+  const store = fakeStorage();
+  globalThis.localStorage = store;
+  const m = await freshModule("a");
+  const a = m.getPlayerId();
+  assert.equal(m.getPlayerId(), a);
+  assert.equal(store.m.get("uwugames.playerId"), a);
+  // A new page load (fresh module) reads the stored one back.
+  assert.equal((await freshModule("b")).getPlayerId(), a);
+  assert.ok(m.validPlayerId(a));
+  passed++;
+}
+{
+  globalThis.localStorage = fakeStorage("not valid!!");
+  const m = await freshModule("c");
+  const id = m.getPlayerId();
+  assert.notEqual(id, "not valid!!");
+  assert.ok(m.validPlayerId(id));
+  assert.equal(globalThis.localStorage.m.get("uwugames.playerId"), id);
+  passed++;
+}
+delete globalThis.localStorage;
+
+test("validPlayerId rejects non-strings, too short, too long and bad chars", () => {
+  const ok = "abcd1234-efgh";
+  assert.equal(pidMod.validPlayerId(ok), ok);
+  for (const bad of [null, undefined, 5, {}, [], "short", "x".repeat(65), "has space 1234", "emoji-12345678-\u{1F600}", "semi;colon-1234"]) {
+    assert.equal(pidMod.validPlayerId(bad), null);
+  }
+});
+
+test("a banned pid is refused even with a new peer id and client key", () => {
+  const h = host.createChatHost();
+  const pid = "11111111-2222-3333-4444-555555555555";
+  h.ban("peer1", "key1", pid);
+  assert.equal(h.isBanned("peer2", "key2", pid), true);
+  assert.equal(h.isBanned("peer2", "key2", "99999999-2222-3333-4444-555555555555"), false);
+  assert.equal(h.isBanned("peer2", "key2", "bad pid"), false);
+  assert.equal(h.isBanned("peer2", "key2", undefined), false);
+  h.ban("peer3", null, "junk");
+  assert.deepEqual(h.pids(), [pid]);
+});
+
+test("bans survive a host reload on the same code, and are capped at 50", () => {
+  const first = host.createChatHost();
+  const pid = "11111111-2222-3333-4444-555555555555";
+  first.ban("p", "k", pid);
+  const saved = JSON.parse(JSON.stringify(first.pids()));
+  const reloaded = host.createChatHost();
+  assert.equal(reloaded.isBanned("new", "new", pid), false);
+  reloaded.restorePids(saved);
+  assert.equal(reloaded.isBanned("new", "new", pid), true);
+  reloaded.restorePids("not a list");
+  const many = host.createChatHost();
+  many.restorePids(Array.from({ length: 80 }, (_, i) => `abcdefgh-${i}`));
+  assert.equal(many.pids().length, 50);
+});
+
 console.log(`${passed} chat tests passed`);

@@ -5,11 +5,15 @@
 // and relays it. It also keeps the list of players removed from this session.
 
 import { cleanChat, makeRateLimit } from "./chat-core.js";
+import { validPlayerId } from "./player-id.js";
+
+export const MAX_BANNED_PIDS = 50;
 
 export function createChatHost() {
   const limit = makeRateLimit();
   const bannedPeers = new Set();
   const bannedKeys = new Set();
+  const bannedPids = new Set();
   return {
     // One message from `sender` (a stable id for that player). Returns
     // { text } to relay, { slow: true } to tell only the sender, or null to drop.
@@ -19,13 +23,24 @@ export function createChatHost() {
       if (!limit.allow(sender, now)) return { slow: true };
       return { text };
     },
-    // A removed player: refused by peer id, and by client key if it has one.
-    ban(peer, key) {
+    // A removed player: refused by peer id, by client key if it has one, and
+    // by the hidden player id (js/player-id.js) if it sent a valid one.
+    ban(peer, key, pid) {
       if (peer) bannedPeers.add(peer);
       if (key) bannedKeys.add(key);
+      if (validPlayerId(pid) && bannedPids.size < MAX_BANNED_PIDS) bannedPids.add(pid);
     },
-    isBanned(peer, key) {
-      return Boolean((peer && bannedPeers.has(peer)) || (key && bannedKeys.has(key)));
+    isBanned(peer, key, pid) {
+      const id = validPlayerId(pid);
+      return Boolean((peer && bannedPeers.has(peer)) || (key && bannedKeys.has(key)) || (id && bannedPids.has(id)));
+    },
+    // The banned player ids, to keep across a host reload on the same code.
+    pids() {
+      return [...bannedPids];
+    },
+    restorePids(list) {
+      if (!Array.isArray(list)) return;
+      for (const pid of list) if (validPlayerId(pid) && bannedPids.size < MAX_BANNED_PIDS) bannedPids.add(pid);
     },
     forget(sender) {
       limit.forget(sender);
