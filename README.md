@@ -64,6 +64,13 @@ Run both migrations (004, then 005) in the Supabase SQL editor. Add a Vercel
 Firewall rule: Request Path equals `/api/match`, rate limit keyed by IP, 120
 requests per 60 seconds, action Deny (429).
 
+A reload during a match reopens it as an ordinary party. The tab remembers the
+match in sessionStorage for 15 minutes (`uwu2048.onlineMatch`). The host hosts
+again on the same code (the stored personal host code is left alone), shows
+"Reopened your online match", and starts the race by hand; guests rejoin the
+code, retrying every 2 seconds for up to 20 seconds while the host reloads.
+Nothing searches again. A host's race in progress is lost, as for any host.
+
 ## Live chat
 
 Every network race has live chat, in the lobby and during play. It is peer to

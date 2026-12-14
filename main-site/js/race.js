@@ -49,7 +49,7 @@ import { BoardView } from "./boardview.js";
 import { initChat } from "./chat.js";
 import { cleanChat, CHAT_MAX } from "./chat-core.js";
 import { createChatHost } from "./chathost.js";
-import { MatchSearch, formatWait } from "./matchmaking.js";
+import { MatchSearch, formatWait, packMatch, readSavedMatch } from "./matchmaking.js";
 import { replay, topTile } from "./engine.js";
 import { suspendGame } from "./game.js";
 import {
@@ -86,6 +86,9 @@ const RELAY_KEY = "uwu2048.relayCode";
 const TICKET_KEY = "uwu2048.raceTicket";
 // sessionStorage: what this tab was doing, so a reload carries on with it.
 const ACTIVE_KEY = "uwu2048.raceActive";
+// sessionStorage: the online match this tab is in, so a reload reopens it as
+// a party (js/matchmaking.js packMatch).
+const MATCH_KEY = "uwu2048.onlineMatch";
 // The size last picked for an online match.
 const MATCH_SIZE_KEY = "uwu2048.matchSize";
 // An online match host starts once the match is full, or after this long with
@@ -348,7 +351,11 @@ function renderLobby(s) {
     const opts = describeSettings(match.settings);
     $("raceMatchNote").textContent = `Online match${opts ? `. Host's options: ${opts}` : ""}.`;
   }
-  $("raceNewCodeBtn").hidden = Boolean(match);
+  $("raceNewCodeBtn").hidden = Boolean(match || resumed);
+  if (resumed && role === "host") {
+    $("raceMatchNote").hidden = false;
+    $("raceMatchNote").textContent = `Reopened your online match: players can rejoin with code ${H.code}.`;
+  }
   if (role === "host") {
     const ready = s.seats.filter((x) => x.connected).length >= 2;
     $("raceStartBtn").disabled = !ready;
@@ -682,7 +689,7 @@ function guestLeft(peer) {
   const link = hostConn.links.get(peer);
   guestGone(peer);
   if (link) hostConn.drop(link);
-  if (H.phase === "lobby" && !H.seats.some((s, i) => i > 0 && s.connected)) restartWithFreshCode();
+  if (!resumed && H.phase === "lobby" && !H.seats.some((s, i) => i > 0 && s.connected)) restartWithFreshCode();
 }
 
 // A chat message from seat i (0 is this device): cleaned, rate limited and
@@ -718,7 +725,7 @@ function hostKick(i) {
     if (H.phase === "lobby") H.seats.splice(i, 1);
     broadcast();
   }
-  if (!match && H.phase === "lobby" && !H.seats.some((s, j) => j > 0 && s.connected)) restartWithFreshCode();
+  if (!match && !resumed && H.phase === "lobby" && !H.seats.some((s, j) => j > 0 && s.connected)) restartWithFreshCode();
 }
 
 function hostInput(i, dir) {
@@ -849,6 +856,8 @@ async function startHosting() {
     // An online match: exactly the matched code, and never the stored one.
     H.code = match.code;
     H.autoAt = Date.now() + MATCH_START_MS;
+  } else if (resumed) {
+    H.code = resumed.code;
   } else {
     H.code = isValidCode(store.get(HOST_CODE_KEY)) ? normaliseCode(store.get(HOST_CODE_KEY)) : generateCode();
     session.set(ACTIVE_KEY, JSON.stringify({ role: "host" }));
@@ -857,7 +866,7 @@ async function startHosting() {
 }
 
 async function connectHost() {
-  if (!match) store.set(HOST_CODE_KEY, H.code);
+  if (!match && !resumed) store.set(HOST_CODE_KEY, H.code);
   showCode(H.code);
   broadcast();
 
@@ -867,6 +876,24 @@ async function connectHost() {
     if (hostConn !== mine) return;
     if (detail.taken && match) {
       failMatch("That match code is already in use. Search again.");
+      return;
+    }
+    if (detail.taken && resumed) {
+      // The broker may still hold the code from before the reload: same code,
+      // again and again for a while.
+      if (Date.now() - resumed.since < MATCH_RETRY_FOR_MS) {
+        clearTimeout(matchTimer);
+        matchTimer = setTimeout(() => {
+          if (hostConn === mine && resumed) {
+            stopHostConn();
+            connectHost();
+          }
+        }, MATCH_RETRY_MS);
+      } else {
+        const text = "That code is still in use. Host a new race instead.";
+        leave();
+        say(text, true);
+      }
       return;
     }
     if (detail.taken && !retriedTaken) {
@@ -903,7 +930,7 @@ function stopHostConn() {
 async function restartWithFreshCode() {
   if (!H) return;
   stopHostConn();
-  store.remove(HOST_CODE_KEY);
+  if (!resumed) store.remove(HOST_CODE_KEY);
   H.epoch += 1;
   H.busy = false;
   H.code = generateCode();
@@ -929,6 +956,11 @@ let search = null; // the MatchSearch in progress
 let match = null; // the match found: { matchId, role, code, size, players, settings, since }
 let matchTimer = null;
 let searchAgain = false;
+// After a reload: the online match reopened as an ordinary party. A host
+// keeps the same code and never touches the stored personal host code; a guest
+// retries a host that is reloading too, as the match flow does.
+let resumed = null; // { code, settings } for a resumed host
+let resumeJoin = null; // { since } for a resumed guest
 
 const describeSettings = (settings) => Object.values(settings ?? {}).map(String).join(", ");
 
@@ -988,6 +1020,7 @@ function onMatched(detail) {
     return;
   }
   match = { ...detail, since: Date.now() };
+  session.set(MATCH_KEY, packMatch(match));
   showPanel("raceSearch");
   $("raceSearchTitle").textContent = "Match found";
   $("raceSearchInfo").textContent = detail.role === "host" ? "You are hosting. Starting the lobby." : "Joining the host.";
@@ -1011,6 +1044,7 @@ function onMatched(detail) {
 // and a way to search again.
 function failMatch(text, wasMatch = true) {
   clearTimeout(matchTimer);
+  session.remove(MATCH_KEY);
   if (wasMatch && role) leave();
   match = null;
   searchAgain = true;
@@ -1253,14 +1287,16 @@ function onGuestStatus(mine, detail) {
     }
   }
   // A match's host may not have reached the broker yet: ask again for a while.
-  if (match?.role === "guest" && !snap && detail.status === "error" && detail.message === describePeerError({ type: "peer-unavailable" })) {
-    if (Date.now() - match.since < MATCH_RETRY_FOR_MS) {
+  if ((match?.role === "guest" || resumeJoin) && !snap && detail.status === "error" && detail.message === describePeerError({ type: "peer-unavailable" })) {
+    if (Date.now() - (match?.since ?? resumeJoin.since) < MATCH_RETRY_FOR_MS) {
       clearTimeout(matchTimer);
       matchTimer = setTimeout(() => {
-        if (match && role === "guest" && guest === mine) join(guestCode, { fromMatch: true });
+        if ((match || resumeJoin) && role === "guest" && guest === mine) join(guestCode, { fromMatch: true });
       }, MATCH_RETRY_MS);
-    } else {
+    } else if (match) {
       failMatch("The host of the match could not be reached. Search again.");
+    } else {
+      failJoin(detail.message);
     }
     return;
   }
@@ -1287,6 +1323,8 @@ function failJoin(text) {
   const g = guest;
   guest = null;
   role = null;
+  resumeJoin = null;
+  session.remove(MATCH_KEY);
   attemptId++;
   clearInterval(staleTimer);
   session.remove(ACTIVE_KEY);
@@ -1299,6 +1337,9 @@ function failJoin(text) {
 function leave() {
   clearTimeout(matchTimer);
   match = null;
+  resumed = null;
+  resumeJoin = null;
+  session.remove(MATCH_KEY);
   if (role === "host") {
     stopHostConn();
     H = null;
@@ -1457,6 +1498,21 @@ export function initRace() {
   // A reload in the middle of a race: back to the same pairing. A host
   // comes back to its lobby on the same code (its race is gone, and the
   // guests rejoin it); a guest to the host's code and its own seat.
+  // An online match reopens as an ordinary party, first. Never a new search.
+  const saved = readSavedMatch(session.get(MATCH_KEY));
+  if (!saved) session.remove(MATCH_KEY);
+  else if (saved.role === "host") {
+    resumed = { code: saved.code, settings: saved.settings, since: Date.now() };
+    openRace();
+    startHosting();
+    return;
+  } else {
+    resumeJoin = { since: Date.now() };
+    openRace();
+    join(saved.code, { fromMatch: true });
+    return;
+  }
+
   let active = null;
   try {
     active = JSON.parse(session.get(ACTIVE_KEY) ?? "null");

@@ -158,3 +158,37 @@ export function formatWait(ms) {
   const s = Math.floor(ms / 1000);
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
+
+/* ---- resuming a match after a reload ---- */
+
+// A tab remembers the match it is in (sessionStorage) so a reload can bring
+// it back as an ordinary party. Older than this, it is forgotten.
+export const RESUME_MS = 15 * 60 * 1000;
+
+export function packMatch(match, now = Date.now()) {
+  return JSON.stringify({
+    role: match.role,
+    code: match.code,
+    size: match.size,
+    players: match.players,
+    settings: match.settings,
+    at: now,
+  });
+}
+
+// What a reload should resume, or null: a host or guest with a six character
+// code, remembered less than RESUME_MS ago.
+export function readSavedMatch(raw, now = Date.now()) {
+  let m = null;
+  try {
+    m = JSON.parse(raw ?? "null");
+  } catch {
+    return null;
+  }
+  if (!m || typeof m !== "object") return null;
+  if (m.role !== "host" && m.role !== "guest") return null;
+  if (typeof m.code !== "string" || !/^[A-Z0-9]{6}$/.test(m.code)) return null;
+  if (!Number.isFinite(m.at) || now - m.at < 0 || now - m.at > RESUME_MS) return null;
+  const settings = m.settings && typeof m.settings === "object" && !Array.isArray(m.settings) ? m.settings : {};
+  return { role: m.role, code: m.code, size: Number.isInteger(m.size) ? m.size : 2, players: Array.isArray(m.players) ? m.players : [], settings, at: m.at };
+}

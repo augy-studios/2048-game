@@ -107,4 +107,30 @@ await test("cancel leaves the queue", async () => {
   assert.equal(calls[0].name, "uwugames_match_cancel");
 });
 
+/* ---- the client: resuming a match after a reload ---- */
+
+const mm = await import("../main-site/js/matchmaking.js");
+
+await test("a match is remembered for a reload, host or guest", () => {
+  const detail = { role: "host", code: "ABC123", size: 3, players: [{ name: "Ann", host: true }], settings: { mode: "Ranked race" } };
+  const now = 1_000_000;
+  const saved = mm.readSavedMatch(mm.packMatch(detail, now), now + 60_000);
+  assert.equal(saved.role, "host");
+  assert.equal(saved.code, "ABC123");
+  assert.equal(saved.size, 3);
+  assert.deepEqual(saved.settings, { mode: "Ranked race" });
+  assert.equal(mm.readSavedMatch(mm.packMatch({ ...detail, role: "guest" }, now), now).role, "guest");
+});
+
+await test("a match older than 15 minutes, or a bad record, is not resumed", () => {
+  const now = 1_000_000;
+  const raw = mm.packMatch({ role: "host", code: "ABC123", size: 2, players: [], settings: {} }, now);
+  assert.ok(mm.readSavedMatch(raw, now + mm.RESUME_MS));
+  assert.equal(mm.readSavedMatch(raw, now + mm.RESUME_MS + 1), null);
+  assert.equal(mm.readSavedMatch(raw, now - 1), null);
+  for (const bad of [null, "", "nope", "[]", '{"role":"host"}', '{"role":"x","code":"ABC123","at":1}', '{"role":"host","code":"abc","at":1}']) {
+    assert.equal(mm.readSavedMatch(bad, 2), null);
+  }
+});
+
 console.log(`test-match: ${passed} tests passed`);
