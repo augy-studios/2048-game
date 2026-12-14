@@ -201,6 +201,28 @@ from their own storage, which solo games already allow. The `race_id` column
 on `uwu2048_games` (`migrations/003_uwu2048_race.sql`) marks race games, so
 they can be told apart or left off a board if that ever matters.
 
+## Online matches
+
+"Find a match" in the race panel pairs strangers who are searching too. The
+searcher picks a size (2 to 4); only players who chose the same size are
+matched. A search polls `POST /api/match` about every two seconds, into one
+queue shared by every uwugames app (`migrations/004_uwugames_matchmaking.sql`).
+Skill comes first: each browser's skill is a percentile (0 to 1) of its own
+submitted leaderboard games under its `client_key`, the mean of its best three
+scores against every other player's, worked out on the server by
+`uwu2048_match_skill` (`migrations/005_uwu2048_match_skill.sql`, `api/_lib/skill.js`).
+No history means unrated, treated as 0.5, and so does a skill function that is
+not applied yet. The window starts at plus or minus 0.1 and widens until, after
+30 seconds, anyone matches. The longest waiting player hosts and their options
+apply; the others join the host's code over the usual pairing, and the match
+is an ordinary ranked race. The host starts when the match is full, or after
+30 seconds with at least two players, and stops if nobody joins.
+Display names are the last leaderboard name used.
+
+Run both migrations (004, then 005) in the Supabase SQL editor. Add a Vercel
+Firewall rule: Request Path equals `/api/match`, rate limit keyed by IP, 120
+requests per 60 seconds, action Deny (429).
+
 ## API
 
 All JSON. `client_key` is the random id from local storage; a game is only

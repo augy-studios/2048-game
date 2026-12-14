@@ -906,6 +906,8 @@ h1, h2 { font-weight: normal; }
 .race-stop { flex: none; min-width: 84px; }
 .race-stop:disabled { opacity: 0.4; transform: none; }
 .race-title { font-size: 1.3rem; color: var(--brand-ink); text-align: center; }
+.race-match { display: flex; flex-direction: column; gap: 6px; }
+.race-match select.field { flex: 1; min-width: 0; }
 .race-row {
   display: flex;
   flex-wrap: wrap;

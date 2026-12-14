@@ -210,6 +210,17 @@
             <button class="btn btn-primary" type="button" id="raceHostBtn">
                 <span data-icon="people"></span>Host a race
             </button>
+            <div class="race-match" id="raceMatch">
+                <label for="raceMatchSize" class="modal-section-label">Or find players online</label>
+                <div class="name-form">
+                    <select id="raceMatchSize" class="field" aria-label="Match size">
+                        <option value="2">2 players</option>
+                        <option value="3">3 players</option>
+                        <option value="4">4 players</option>
+                    </select>
+                    <button class="btn btn-primary" type="button" id="raceFindBtn">Find a match</button>
+                </div>
+            </div>
             <form class="race-join" id="raceJoinForm" autocomplete="off" novalidate>
                 <label for="raceJoinCode" class="modal-section-label">Or join with a code</label>
                 <div class="name-form">
@@ -221,8 +232,19 @@
             <button class="btn btn-quiet" type="button" id="raceBackBtn">Back to my game</button>
         </section>
 
+        <section class="race-panel glass" id="raceSearch" hidden>
+            <h2 class="race-title" id="raceSearchTitle">Searching for players</h2>
+            <p class="mode-note" id="raceSearchInfo" role="status" aria-live="polite"></p>
+            <ol class="race-players" id="raceSearchPlayers" hidden></ol>
+            <p class="mode-note" id="raceSearchSettings" hidden></p>
+            <div class="race-row">
+                <button class="btn btn-quiet" type="button" id="raceSearchCancel">Cancel</button>
+            </div>
+        </section>
+
         <section class="race-panel glass" id="raceLobby" hidden>
             <h2 class="race-title">Race lobby</h2>
+            <p class="mode-note" id="raceMatchNote" hidden></p>
             <div class="race-invite host-only">
                 <p class="code-big" id="raceCode"></p>
                 <div class="qr" id="raceQr"></div>

@@ -42,6 +42,28 @@ main-site/       the site Vercel deploys, including api/
 `main-site/README.md` covers the app itself: playing, races, anti-cheat and
 the API.
 
+## Online matches
+
+"Find a match" in the race panel pairs strangers who are searching too. The
+searcher picks a size (2 to 4); only players who chose the same size are
+matched. A search polls `POST /api/match` about every two seconds, into one
+queue shared by every uwugames app (`migrations/004_uwugames_matchmaking.sql`).
+Skill comes first: each browser's skill is a percentile (0 to 1) of its own
+submitted leaderboard games under its `client_key`, the mean of its best three
+scores against every other player's, worked out on the server by
+`uwu2048_match_skill` (`migrations/005_uwu2048_match_skill.sql`, `api/_lib/skill.js`).
+No history means unrated, treated as 0.5, and so does a skill function that is
+not applied yet. The window starts at plus or minus 0.1 and widens until, after
+30 seconds, anyone matches. The longest waiting player hosts and their options
+apply; the others join the host's code over the usual pairing, and the match
+is an ordinary ranked race. The host starts when the match is full, or after
+30 seconds with at least two players, and stops if nobody joins.
+Display names are the last leaderboard name used.
+
+Run both migrations (004, then 005) in the Supabase SQL editor. Add a Vercel
+Firewall rule: Request Path equals `/api/match`, rate limit keyed by IP, 120
+requests per 60 seconds, action Deny (429).
+
 ## First setup
 
 1. **Supabase.** In the SQL editor of the shared uwuapps project, run each
@@ -95,6 +117,7 @@ node scripts/check.mjs        # the worker only activates when asked and never
                               # replay check, tile contrast, no em dashes
 node scripts/check-turn.mjs   # no TURN URL or credential in the site
 node scripts/test-race.mjs    # races: boards, messages, and the API's seed rules
+node scripts/test-match.mjs   # online matches: the API's validation and skill
 ```
 
 `check.mjs` fails if the service worker could take over without asking, a file
