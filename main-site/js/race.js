@@ -46,6 +46,9 @@ import {
 } from "./net.js";
 import { clientKey as apiClientKey } from "./api.js";
 import { BoardView } from "./boardview.js";
+import { initChat } from "./chat.js";
+import { cleanChat, CHAT_MAX } from "./chat-core.js";
+import { createChatHost } from "./chathost.js";
 import { MatchSearch, formatWait } from "./matchmaking.js";
 import { replay, topTile } from "./engine.js";
 import { suspendGame } from "./game.js";
@@ -306,6 +309,7 @@ function tags(s, i) {
 // Draws a snapshot, but only while the race is on screen.
 function render(s) {
   snap = s;
+  if (chat) syncChatPlayers(s);
   if (!viewOpen()) return;
   // Snapshots come 20 times a second; most are the one before.
   const sig = JSON.stringify([s.phase, s.r, s.you, s.seed, s.seats, role, unrankedReason(), match?.matchId]);
@@ -328,6 +332,13 @@ function renderLobby(s) {
     ...s.seats.map((seat, i) => {
       const li = node("li", seat.connected ? "" : "away");
       li.append(node("span", "", seat.name + tags(s, i)));
+      if (role === "host" && i > 0 && seat.connected) {
+        const remove = node("button", "btn btn-quiet pill", "Remove");
+        remove.type = "button";
+        remove.setAttribute("aria-label", `Remove ${seat.name} from the game`);
+        remove.addEventListener("click", () => askKick(seat.sid, seat.name));
+        li.append(remove);
+      }
       return li;
     })
   );
@@ -516,7 +527,9 @@ let lastSilentCheck = 0;
 function freshHost(name) {
   return {
     code: null,
-    seats: [{ cid: clientId(), name, peer: null, connected: true, heard: 0, ready: true }],
+    seats: [{ sid: 0, cid: clientId(), name, peer: null, connected: true, heard: 0, ready: true }],
+    nextSid: 1, // seat ids, never reused, so muting follows a player
+    chat: createChatHost(), // rate limit and the removed players
     phase: "lobby", // "lobby", "starting", "game", "over"
     r: 0, // which race this is, counted from 1
     raceId: null,
@@ -543,6 +556,7 @@ function snapshot(you) {
     // Only once nobody can play on it any more.
     seed: H.phase === "over" ? H.race.seed : undefined,
     seats: H.seats.map((s, i) => ({
+      sid: s.sid,
       name: s.name,
       connected: s.connected,
       ...(playing && H.race.boards[i] ? viewOf(H.race.boards[i]) : {}),
@@ -584,6 +598,13 @@ const seatOf = (peer) => H.seats.findIndex((s, i) => i > 0 && s.peer === peer);
 function guestJoined(peer, metadata) {
   const cid = cleanCid(metadata?.cid);
   const name = cleanName(metadata?.name);
+  if (H.chat.isBanned(peer, cid)) {
+    // Removed by the host: told so, and not let back in this session.
+    hostConn.send({ type: "kicked" }, peer);
+    const link = hostConn.links.get(peer);
+    setTimeout(() => link && hostConn.drop(link), 300);
+    return;
+  }
   const i = cid ? H.seats.findIndex((s, j) => j > 0 && s.cid === cid) : -1;
   if (i > 0) {
     // Back after a reload or a drop. A link of theirs that has not yet been
@@ -595,7 +616,7 @@ function guestJoined(peer, metadata) {
     if (name) H.seats[i].name = name;
     if (old) hostConn.drop(old);
   } else if (H.phase === "lobby" && H.seats.length < MAX_PLAYERS) {
-    H.seats.push({ cid, name: name || `Player ${H.seats.length + 1}`, peer, connected: true, heard: Date.now(), ready: false });
+    H.seats.push({ sid: H.nextSid++, cid, name: name || `Player ${H.seats.length + 1}`, peer, connected: true, heard: Date.now(), ready: false });
   } else {
     hostConn.send({ type: H.phase === "lobby" ? "full" : "started" }, peer);
     const link = hostConn.links.get(peer);
@@ -646,6 +667,9 @@ function hostMessage({ message, from }) {
     case "bye":
       guestLeft(from);
       break;
+    case "chat":
+      hostChat(i, m.text);
+      break;
     default:
       // ping, which only had to be heard.
       break;
@@ -659,6 +683,42 @@ function guestLeft(peer) {
   guestGone(peer);
   if (link) hostConn.drop(link);
   if (H.phase === "lobby" && !H.seats.some((s, i) => i > 0 && s.connected)) restartWithFreshCode();
+}
+
+// A chat message from seat i (0 is this device): cleaned, rate limited and
+// relayed to everyone, the sender too, so every screen shows the same text.
+// The host relays even with its own chat switched off.
+function hostChat(i, raw) {
+  const seat = H?.seats[i];
+  if (!seat) return;
+  const result = H.chat.handle(seat.cid || `sid${seat.sid}`, raw);
+  if (!result) return;
+  if (result.slow) {
+    if (i === 0) chat.system("Slow down a little.");
+    else if (seat.peer) hostConn?.send({ type: "chatSlow" }, seat.peer);
+    return;
+  }
+  const message = { type: "chat", from: seat.sid, name: seat.name, text: result.text };
+  hostConn?.send(message);
+  showChat(message);
+}
+
+// Host only: take a player out for the rest of the session.
+function hostKick(i) {
+  const seat = H?.seats[i];
+  if (!seat || i === 0) return;
+  const peer = seat.peer;
+  H.chat.ban(peer, seat.cid);
+  if (peer) {
+    hostConn.send({ type: "kicked" }, peer);
+    const link = hostConn.links.get(peer);
+    setTimeout(() => link && hostConn.drop(link), 300);
+    guestGone(peer);
+  } else {
+    if (H.phase === "lobby") H.seats.splice(i, 1);
+    broadcast();
+  }
+  if (!match && H.phase === "lobby" && !H.seats.some((s, j) => j > 0 && s.connected)) restartWithFreshCode();
 }
 
 function hostInput(i, dir) {
@@ -1119,7 +1179,12 @@ async function attempt(next) {
     } else if (message?.type === "final") {
       const f = cleanFinal(message);
       if (f) onFinal(f);
-    } else if (message?.type === "full") failJoin("This race is full: four players at most.");
+    } else if (message?.type === "chat") {
+      const text = cleanChat(message.text);
+      if (text !== null) showChat({ from: message.from, name: cleanName(message.name, "Player"), text });
+    } else if (message?.type === "chatSlow") chat.system("Slow down a little.");
+    else if (message?.type === "kicked") removedByHost();
+    else if (message?.type === "full") failJoin("This race is full: four players at most.");
     else if (message?.type === "started") failJoin("That race has already started. Join when it is back in the lobby.");
     else if (message?.type === "reload") failJoin("The host is on a newer version. Reload this page to join.");
   });
@@ -1143,6 +1208,12 @@ async function attempt(next) {
     guest.send({ type: "ping" });
     $("raceStale").hidden = Date.now() - lastHeard < STALE_MS;
   }, PING_MS);
+}
+
+// The host took this device out of the game.
+function removedByHost() {
+  leave();
+  say("The host removed you from the game.", true);
 }
 
 function onGuestStatus(mine, detail) {
@@ -1247,6 +1318,8 @@ function leave() {
   lastSig = "";
   viaRelay = false;
   session.remove(ACTIVE_KEY);
+  chatSig = "";
+  chat?.setActive(false);
   G.r = -1;
   G.ticket = null;
   G.lastT = 0;
@@ -1257,9 +1330,47 @@ function leave() {
   if (viewOpen()) showChoose();
 }
 
+/* ---- chat ---- */
+
+let chat = null;
+let chatSig = "";
+
+function sendChat(text) {
+  if (role === "host") hostChat(0, text);
+  else guest?.send({ type: "chat", text: text.slice(0, CHAT_MAX) });
+}
+
+function showChat({ from, name, text }) {
+  const own = Boolean(snap) && snap.seats[snap.you]?.sid === from;
+  chat?.receive({ from, name, text, own });
+}
+
+// Who is in the session, for the panel's mute and remove buttons.
+function syncChatPlayers(s) {
+  const players = s.seats.map((seat, i) => ({
+    sid: seat.sid,
+    name: seat.name,
+    self: i === s.you,
+    canKick: role === "host" && i > 0 && seat.connected,
+  }));
+  const sig = JSON.stringify(players);
+  if (sig === chatSig) return;
+  chatSig = sig;
+  chat.setActive(true);
+  chat.setPlayers(players);
+}
+
+function askKick(sid, name) {
+  if (role !== "host" || !H) return;
+  if (!window.confirm(`Remove ${name}?`)) return;
+  const i = H.seats.findIndex((x) => x.sid === sid);
+  if (i > 0) hostKick(i);
+}
+
 /* ---- start ---- */
 
 export function initRace() {
+  chat = initChat({ send: sendChat, kick: askKick });
   $("netBtn").addEventListener("click", openRace);
   $("raceBackBtn").addEventListener("click", closeRace);
   $("raceHostBtn").addEventListener("click", () => {

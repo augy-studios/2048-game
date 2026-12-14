@@ -1,0 +1,76 @@
+#!/usr/bin/env node
+// Tests for live chat, with no browser and no network:
+//
+//   node scripts/test-chat.mjs
+//
+// js/chat-core.js (cleaning, rate limit), js/chathost.js (the host's relay
+// decisions and the list of removed players) and what the host believes of a
+// chat message (js/racecore.js).
+
+import assert from "node:assert/strict";
+
+const core = await import("../main-site/js/chat-core.js");
+const host = await import("../main-site/js/chathost.js");
+const race = await import("../main-site/js/racecore.js");
+
+let passed = 0;
+const test = (name, fn) => {
+  try {
+    fn();
+    passed++;
+  } catch (err) {
+    console.error(`FAIL ${name}\n  ${err.message}`);
+    process.exitCode = 1;
+  }
+};
+
+test("cleanChat trims, caps and drops empties", () => {
+  assert.equal(core.cleanChat("  lots   of\nspace  "), "lots of space");
+  assert.equal(core.cleanChat("   "), null);
+  assert.equal(core.cleanChat(42), null);
+  assert.equal([...core.cleanChat("x".repeat(500))].length, core.CHAT_MAX);
+});
+
+test("cleanChat masks links and bad words, and keeps plain words", () => {
+  assert.equal(core.cleanChat("see https://x.y/z"), "see [link]");
+  assert.ok(!/fuck/i.test(core.cleanChat("fuuuuck you")));
+  assert.equal(core.cleanChat("classic assessment"), "classic assessment");
+  assert.equal(core.cleanChat("GG"), "GG");
+});
+
+test("the rate limit is three in five seconds, per sender", () => {
+  const r = core.makeRateLimit();
+  assert.deepEqual([0, 1, 2, 3].map((i) => r.allow("a", 1000 + i)), [true, true, true, false]);
+  assert.equal(r.allow("b", 1004), true);
+  assert.equal(r.allow("a", 7000), true);
+});
+
+test("the host relays cleaned text, tells a fast sender to slow down, drops junk", () => {
+  const h = host.createChatHost();
+  assert.deepEqual(h.handle("a", "hi  there", 1000), { text: "hi there" });
+  assert.equal(h.handle("a", "", 1001), null);
+  assert.equal(h.handle("a", { x: 1 }, 1002), null);
+  assert.deepEqual(h.handle("a", "two", 1003), { text: "two" });
+  assert.deepEqual(h.handle("a", "three", 1004), { text: "three" });
+  assert.deepEqual(h.handle("a", "four", 1005), { slow: true });
+  assert.deepEqual(h.handle("b", "other", 1005), { text: "other" });
+});
+
+test("a removed player is refused by peer id and by client key", () => {
+  const h = host.createChatHost();
+  assert.equal(h.isBanned("p1", "k1"), false);
+  h.ban("p1", "k1");
+  assert.equal(h.isBanned("p1", null), true);
+  assert.equal(h.isBanned("p2", "k1"), true);
+  assert.equal(h.isBanned("p2", "k2"), false);
+  assert.equal(h.isBanned(null, null), false);
+});
+
+test("a guest's chat message is believed only as text", () => {
+  assert.deepEqual(race.cleanGuestMessage({ type: "chat", text: "hi", extra: 1 }), { type: "chat", text: "hi" });
+  assert.equal(race.cleanGuestMessage({ type: "chat", text: 5 }), null);
+  assert.equal(race.cleanGuestMessage({ type: "chat" }), null);
+  assert.equal(race.cleanGuestMessage({ type: "chat", text: "x".repeat(5000) }).text.length, 1000);
+});
+
+console.log(`${passed} chat tests passed`);

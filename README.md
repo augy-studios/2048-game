@@ -64,6 +64,24 @@ Run both migrations (004, then 005) in the Supabase SQL editor. Add a Vercel
 Firewall rule: Request Path equals `/api/match`, rate limit keyed by IP, 120
 requests per 60 seconds, action Deny (429).
 
+## Live chat
+
+Every network race has live chat, in the lobby and during play. It is peer to
+peer only: a message goes over the race's own connection, relayed by the host,
+and is never sent to or stored on a server. It is gone when the race ends.
+
+- Text up to 140 characters, run through the GFTV word filter (the same lists
+  as links.gftv.asia) and with links masked, plus one-tap quick reactions. Only
+  the host cleans, so a modified guest cannot skip the filter for anyone else.
+- The host rate limits each player to 3 messages in 5 seconds; a faster sender
+  is told to slow down.
+- Mute a player (this device, this session) from the chat panel. Turn chat off
+  in Settings or from the panel: no button, nothing sent, incoming chat
+  dropped (the host still relays for the others).
+- The host can remove a player from the lobby list or the chat panel. The player
+  is told, and neither its connection nor its saved id is let back in until the
+  host leaves.
+
 ## First setup
 
 1. **Supabase.** In the SQL editor of the shared uwuapps project, run each

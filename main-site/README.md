@@ -223,6 +223,14 @@ Run both migrations (004, then 005) in the Supabase SQL editor. Add a Vercel
 Firewall rule: Request Path equals `/api/match`, rate limit keyed by IP, 120
 requests per 60 seconds, action Deny (429).
 
+## Live chat
+
+Network races have peer to peer chat (js/chat.js, js/chathost.js, js/chat-core.js):
+140 characters, the GFTV word filter, quick reactions, mute, a chat off switch
+in Settings, a host enforced rate limit of 3 messages per 5 seconds, and the
+host can remove a player. Messages go through the race connection only, are
+relayed by the host and are never stored.
+
 ## API
 
 All JSON. `client_key` is the random id from local storage; a game is only

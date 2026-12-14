@@ -64,6 +64,9 @@ export function cleanGuestMessage(m) {
     case "stop":
     case "ready":
       return { type: m.type, r: int(m.r, 0, 1e6, -1) };
+    case "chat":
+      // Raw text; the host cleans it (js/chathost.js).
+      return typeof m.text === "string" ? { type: "chat", text: m.text.slice(0, 1000) } : null;
     case "ping":
     case "bye":
     case "want-final":
@@ -88,6 +91,8 @@ export function cleanSnapshot(m) {
     if (!board) return null;
     seats.push({
       index: i,
+      // A stable id for the seat, for muting; the seat's place can change.
+      sid: int(s.sid, 0, 1e6, i),
       name: cleanName(s.name, `Player ${i + 1}`),
       connected: s.connected === true,
       score: int(s.score, 0, 1e9, 0),
