@@ -140,4 +140,45 @@ test("bans survive a host reload on the same code, and are capped at 50", () => 
   assert.equal(many.pids().length, 50);
 });
 
+import { readFileSync } from "node:fs";
+const src = (f) => readFileSync(new URL(`../main-site/js/${f}`, import.meta.url), "utf8");
+
+test("the hidden id is not in connect metadata, it rides the hello", () => {
+  const r = src("race.js");
+  assert.ok(!/metadata\??\.pid/.test(r));
+  assert.ok(!/cid: clientId\(\), pid/.test(r));
+  assert.match(r, /hello: \{ pid: getPlayerId\(\) \}/);
+  assert.match(src("net.js"), /\.\.\.this\.helloExtra, type: "hello"/);
+  assert.match(src("net.js"), /PROTOCOL_VERSION = 3;/);
+});
+
+test("a hello carries a valid pid or null", () => {
+  const pid = "11111111-2222-3333-4444-555555555555";
+  assert.equal(race.cleanGuestMessage({ type: "hello", v: 3, pid }).pid, pid);
+  assert.equal(race.cleanGuestMessage({ type: "hello", v: 3, pid: "bad pid" }).pid, null);
+  assert.equal(race.cleanGuestMessage({ type: "hello", v: 3 }).pid, null);
+});
+
+test("a banned pid in the hello is refused before a seat, under a new peer id", () => {
+  const pid = "11111111-2222-3333-4444-555555555555";
+  const h = host.createChatHost();
+  h.ban("old-peer", "old-key", pid);
+  const m = race.cleanGuestMessage({ type: "hello", v: 3, pid });
+  assert.equal(h.isBanned("new-peer", "new-key", m.pid), true);
+  // In race.js the ban check precedes any seat push, and the join event only
+  // makes a pending link.
+  const r = src("race.js");
+  const hello = r.slice(r.indexOf("function pendingHello"), r.indexOf("function refuse"));
+  assert.ok(hello.indexOf("isBanned") < hello.indexOf("guestJoined("));
+  assert.match(r, /linkOpened\(detail\.id, detail\.metadata\)/);
+});
+
+test("a link with no hello is dropped after 10 s, pending links cleared on stop", () => {
+  const r = src("race.js");
+  assert.match(r, /HELLO_WAIT_MS = 10000/);
+  assert.match(r, /setTimeout\(\(\) => \{\s*pendingLinks\.delete\(peer\);[\s\S]*?hostConn\.drop\(link\)[\s\S]*?\}, HELLO_WAIT_MS\)/);
+  const stop = r.slice(r.indexOf("function stopHostConn"), r.indexOf("async function restartWithFreshCode"));
+  assert.match(stop, /clearAllPending\(\)/);
+});
+
 console.log(`${passed} chat tests passed`);

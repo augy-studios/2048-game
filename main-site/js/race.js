@@ -606,9 +606,58 @@ function finalFor(i) {
 
 const seatOf = (peer) => H.seats.findIndex((s, i) => i > 0 && s.peer === peer);
 
-function guestJoined(peer, metadata) {
+// A link that has opened but not yet said hello. Nobody is seated, listed or
+// displaced until the hello arrives and passes the ban check; one that stays
+// silent is dropped.
+const HELLO_WAIT_MS = 10000;
+const pendingLinks = new Map(); // peer id -> { metadata, timer }
+
+function linkOpened(peer, metadata) {
+  clearPending(peer);
+  const timer = setTimeout(() => {
+    pendingLinks.delete(peer);
+    const link = hostConn?.links.get(peer);
+    if (link) hostConn.drop(link);
+  }, HELLO_WAIT_MS);
+  pendingLinks.set(peer, { metadata, timer });
+}
+
+function clearPending(peer) {
+  const p = pendingLinks.get(peer);
+  if (p) clearTimeout(p.timer);
+  pendingLinks.delete(peer);
+}
+
+function clearAllPending() {
+  for (const p of pendingLinks.values()) clearTimeout(p.timer);
+  pendingLinks.clear();
+}
+
+// The hello of a pending link: refused, or seated.
+function pendingHello(peer, m) {
+  const p = pendingLinks.get(peer);
+  if (!p) return;
+  clearPending(peer);
+  const pid = m.pid;
+  const cid = cleanCid(p.metadata?.cid);
+  if (H.chat.isBanned(peer, cid, pid)) return refuse(peer, "kicked");
+  if (m.v !== PROTOCOL_VERSION) return refuse(peer, "reload");
+  guestJoined(peer, p.metadata, pid);
+  const i = seatOf(peer);
+  if (i > 0) {
+    hostConn.send(snapshot(i), peer);
+    if (H.phase === "over") hostConn.send(finalFor(i), peer);
+  }
+}
+
+function refuse(peer, type) {
+  hostConn.send({ type }, peer);
+  const link = hostConn.links.get(peer);
+  setTimeout(() => link && hostConn.drop(link), 300);
+}
+
+function guestJoined(peer, metadata, pid) {
   const cid = cleanCid(metadata?.cid);
-  const pid = validPlayerId(metadata?.pid);
   const name = cleanName(metadata?.name);
   if (H.chat.isBanned(peer, cid, pid)) {
     // Removed by the host: told so, and not let back in this session.
@@ -650,6 +699,7 @@ function guestGone(peer) {
 
 function hostMessage({ message, from }) {
   const m = cleanGuestMessage(message);
+  if (m?.type === "hello" && pendingLinks.has(from)) return pendingHello(from, m);
   const i = seatOf(from);
   if (!m || i < 0) return;
   H.seats[i].heard = Date.now();
@@ -927,8 +977,12 @@ async function connectHost() {
     if (detail.status === "waiting") retriedTaken = false;
     renderStatus(detail);
   });
-  mine.addEventListener("join", ({ detail }) => hostConn === mine && H && guestJoined(detail.id, detail.metadata));
-  mine.addEventListener("leave", ({ detail }) => hostConn === mine && H && guestGone(detail.id));
+  mine.addEventListener("join", ({ detail }) => hostConn === mine && H && linkOpened(detail.id, detail.metadata));
+  mine.addEventListener("leave", ({ detail }) => {
+    if (hostConn !== mine) return;
+    clearPending(detail.id);
+    if (H) guestGone(detail.id);
+  });
   mine.addEventListener("message", ({ detail }) => hostConn === mine && H && hostMessage(detail));
   hostTimers.forEach(clearInterval);
   hostTimers = [setInterval(hostTick, TICK_MS)];
@@ -943,6 +997,7 @@ async function connectHost() {
 function stopHostConn() {
   hostTimers.forEach(clearInterval);
   hostTimers = [];
+  clearAllPending();
   const conn = hostConn;
   hostConn = null;
   conn?.close();
@@ -1248,8 +1303,8 @@ async function attempt(next) {
   try {
     await mine.connect(
       guestCode,
-      { cid: clientId(), pid: getPlayerId(), name: ownName() },
-      { iceServers, timeoutMs: mode === "relay" ? RELAY_TIMEOUT_MS : undefined }
+      { cid: clientId(), name: ownName() },
+      { hello: { pid: getPlayerId() }, iceServers, timeoutMs: mode === "relay" ? RELAY_TIMEOUT_MS : undefined }
     );
     store.set(LAST_CODE_KEY, guestCode);
   } catch {

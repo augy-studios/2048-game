@@ -7,6 +7,7 @@
 // This file holds the host's side of that, and the checks every message from
 // another device goes through before it is believed.
 
+import { validPlayerId } from "./player-id.js";
 import { DIRECTIONS, MARK_EVERY, WIN_TILE, canMove, move, newGame, topTile } from "./engine.js";
 
 export const MAX_PLAYERS = 4;
@@ -56,7 +57,7 @@ export function cleanGuestMessage(m) {
   if (!m || typeof m !== "object" || typeof m.type !== "string") return null;
   switch (m.type) {
     case "hello":
-      return { type: "hello", v: int(m.v, 0, 1000, -1) };
+      return { type: "hello", v: int(m.v, 0, 1000, -1), pid: validPlayerId(m.pid) };
     case "input": {
       const dir = cleanDir(m.dir);
       return dir ? { type: "input", r: int(m.r, 0, 1e6, -1), dir } : null;
