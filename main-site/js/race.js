@@ -363,7 +363,7 @@ function renderLobby(s) {
   $("raceNewCodeBtn").hidden = Boolean(match || resumed);
   if (resumed && role === "host") {
     $("raceMatchNote").hidden = false;
-    $("raceMatchNote").textContent = `Reopened your online match: players can rejoin with code ${H.code}.`;
+    $("raceMatchNote").textContent = `Reopened your game. Players can rejoin with code ${H.code}.`;
   }
   if (role === "host") {
     const ready = s.seats.filter((x) => x.connected).length >= 2;
@@ -1654,7 +1654,13 @@ export function initRace() {
   });
   // A host that reloads or closes tells its guests, who then keep asking.
   window.addEventListener("pagehide", () => {
-    if (role === "host") hostConn?.send({ type: "host-reload" });
+    if (role !== "host" || !hostConn) return;
+    // An ordinary party with guests or a race on: reopened on this code after the reload.
+    const busy = H && (H.phase !== "lobby" || H.seats.some((x, i) => i > 0 && x.connected));
+    if (busy && !match) {
+      session.set(MATCH_KEY, packMatch({ role: "host", code: H.code, size: Math.max(2, H.seats.length), players: [], settings: resumed?.settings ?? {} }));
+    }
+    hostConn.send({ type: "host-reload" });
   });
   // A reload loses a race in progress; ask first.
   window.addEventListener("beforeunload", (e) => {
