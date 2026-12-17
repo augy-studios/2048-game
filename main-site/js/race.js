@@ -34,8 +34,10 @@
 import {
   CODE_LENGTH,
   Guest,
+  HOST_SILENT_MS,
   Host,
   PROTOCOL_VERSION,
+  REJOIN_FOR_MS,
   RELAY_TIMEOUT_MS,
   describePeerError,
   generateCode,
@@ -43,6 +45,7 @@ import {
   isRelayed,
   isValidCode,
   normaliseCode,
+  rejoinDelay,
 } from "./net.js";
 import { clientKey as apiClientKey } from "./api.js";
 import { BoardView } from "./boardview.js";
@@ -211,10 +214,12 @@ const STATUS_TEXT = {
   unreachable: UNREACHABLE,
 };
 
+const REJOIN_TEXT = "Host disconnected. Reconnecting.";
 let viaRelay = false;
 
 function renderStatus(detail) {
   let text = detail.status === "error" ? detail.message : STATUS_TEXT[detail.status] ?? "";
+  if (rejoinSince && detail.status !== "connected") text = REJOIN_TEXT;
   if (detail.relay && detail.status === "connecting") text = "Trying another route.";
   if (detail.relay && detail.status === "connected" && viaRelay) text = "Connected via relay.";
   say(text, detail.status === "error" || detail.status === "unreachable");
@@ -530,6 +535,7 @@ function armed(button, label, armedLabel) {
 
 let hostConn = null;
 let H = null; // the host's race
+let codeRetryUntil = 0; // after a reload on a stored code: keep asking for it until then
 let retriedTaken = false;
 let hostTimers = [];
 let lastBroadcast = 0;
@@ -666,7 +672,8 @@ function guestJoined(peer, metadata, pid) {
     setTimeout(() => link && hostConn.drop(link), 300);
     return;
   }
-  const i = cid ? H.seats.findIndex((s, j) => j > 0 && s.cid === cid) : -1;
+  // Same stable id, and the same hidden id when both sides have one.
+  const i = cid ? H.seats.findIndex((s, j) => j > 0 && s.cid === cid && !(s.pid && pid && s.pid !== pid)) : -1;
   if (i > 0) {
     // Back after a reload or a drop. A link of theirs that has not yet been
     // noticed as dead goes.
@@ -919,6 +926,7 @@ async function startHosting() {
   } else {
     sameCode = isValidCode(store.get(HOST_CODE_KEY));
     H.code = sameCode ? normaliseCode(store.get(HOST_CODE_KEY)) : generateCode();
+    codeRetryUntil = sameCode ? Date.now() + MATCH_RETRY_FOR_MS : 0;
     session.set(ACTIVE_KEY, JSON.stringify({ role: "host" }));
   }
   // The same code again after a reload keeps its removed players out; a
@@ -968,13 +976,28 @@ async function connectHost() {
       }
       return;
     }
+    if (detail.taken && codeRetryUntil && Date.now() < codeRetryUntil) {
+      // Back from a reload: the broker may still hold the code, so the same
+      // code again for a while before a new one.
+      clearTimeout(matchTimer);
+      matchTimer = setTimeout(() => {
+        if (hostConn === mine && role === "host") {
+          stopHostConn();
+          connectHost();
+        }
+      }, MATCH_RETRY_MS);
+      return;
+    }
     if (detail.taken && !retriedTaken) {
       // Another tab holds it, or the broker has not let go of it yet.
       retriedTaken = true;
       restartWithFreshCode();
       return;
     }
-    if (detail.status === "waiting") retriedTaken = false;
+    if (detail.status === "waiting") {
+      retriedTaken = false;
+      codeRetryUntil = 0;
+    }
     renderStatus(detail);
   });
   mine.addEventListener("join", ({ detail }) => hostConn === mine && H && linkOpened(detail.id, detail.metadata));
@@ -994,20 +1017,22 @@ async function connectHost() {
   }
 }
 
-function stopHostConn() {
+// `farewell` is a last message for the guests, such as { type: "bye" }.
+function stopHostConn(farewell) {
   hostTimers.forEach(clearInterval);
   hostTimers = [];
   clearAllPending();
   const conn = hostConn;
   hostConn = null;
-  conn?.close();
+  conn?.close(farewell);
 }
 
 // A new code, with a clean lobby: whoever held the old one is gone.
 async function restartWithFreshCode() {
   if (!H) return;
-  stopHostConn();
+  stopHostConn({ type: "bye" });
   if (!resumed) store.remove(HOST_CODE_KEY);
+  codeRetryUntil = 0;
   H.epoch += 1;
   H.busy = false;
   H.code = generateCode();
@@ -1271,7 +1296,8 @@ async function attempt(next) {
     if (id !== attemptId || role !== "guest") return; // left, or superseded
     if (!iceServers) {
       // Relay unavailable: reported exactly as the STUN only build does.
-      failJoin(UNREACHABLE);
+      if (rejoinSince) scheduleRejoin();
+      else failJoin(UNREACHABLE);
       return;
     }
   }
@@ -1295,6 +1321,8 @@ async function attempt(next) {
       if (text !== null) showChat({ from: message.from, name: cleanName(message.name, "Player"), text });
     } else if (message?.type === "chatSlow") chat.system("Slow down a little.");
     else if (message?.type === "kicked") removedByHost();
+    else if (message?.type === "bye") hostLeft();
+    else if (message?.type === "host-reload") hostGone(mine);
     else if (message?.type === "full") failJoin("This race is full: four players at most.");
     else if (message?.type === "started") failJoin("That race has already started. Join when it is back in the lobby.");
     else if (message?.type === "reload") failJoin("The host is on a newer version. Reload this page to join.");
@@ -1318,7 +1346,57 @@ async function attempt(next) {
     // Nothing else to say: this tells the host we are here.
     guest.send({ type: "ping" });
     $("raceStale").hidden = Date.now() - lastHeard < STALE_MS;
+    if (snap && Date.now() - lastHeard > HOST_SILENT_MS) hostGone(guest);
   }, PING_MS);
+}
+
+// The host left on purpose: the menu, not a frozen board.
+function hostLeft() {
+  leave();
+  say("The host left the game.", true);
+}
+
+// The host is gone (reloading, closed or silent): hang up the dead link and
+// keep asking for the same code, 1.5s, 3s, then every 5s, for two minutes.
+let rejoinSince = 0;
+let rejoinStep = 0;
+let rejoinTimer = null;
+
+function stopRejoin() {
+  clearTimeout(rejoinTimer);
+  rejoinSince = 0;
+  rejoinStep = 0;
+}
+
+function hostGone(mine) {
+  if (guest !== mine || role !== "guest" || !snap) return;
+  guest = null;
+  mine.close();
+  $("raceStale").hidden = true;
+  if (!rejoinSince) rejoinSince = Date.now();
+  say(REJOIN_TEXT);
+  scheduleRejoin();
+}
+
+function scheduleRejoin() {
+  clearTimeout(rejoinTimer);
+  if (!rejoinSince || role !== "guest") return;
+  if (Date.now() - rejoinSince > REJOIN_FOR_MS) {
+    // Out of patience: the first screen, with the code ready to try again.
+    const code = guestCode;
+    leave();
+    store.set(LAST_CODE_KEY, code);
+    $("raceJoinCode").value = code;
+    say("Could not reach the host. Press Join to try again.", true);
+    return;
+  }
+  rejoinTimer = setTimeout(() => role === "guest" && rejoinSince && join(guestCode), rejoinDelay(rejoinStep++));
+}
+
+function rejoinNow() {
+  clearTimeout(rejoinTimer);
+  rejoinStep = 0;
+  join(guestCode);
 }
 
 // The host took this device out of the game.
@@ -1345,9 +1423,19 @@ function onGuestStatus(mine, detail) {
     return;
   }
 
+  // Rejoining a host that is gone: a refusal now, such as the code not being
+  // registered yet, only means ask again.
+  if (rejoinSince && (detail.status === "error" || detail.status === "unreachable")) {
+    guest = null;
+    mine.close();
+    scheduleRejoin();
+    return;
+  }
+
   renderStatus(detail);
   if (detail.status === "connected") {
     rejoins = 0;
+    stopRejoin();
     prefetch = null;
     G.lastT = 0;
     lastHeard = Date.now();
@@ -1384,7 +1472,9 @@ function onGuestStatus(mine, detail) {
   }
   // Back by itself after a drop, a few times; never after unreachable,
   // since the network has not changed.
-  if (detail.status === "dropped" && rejoins < 5) {
+  if (detail.status === "dropped" && snap) {
+    hostGone(mine);
+  } else if (detail.status === "dropped" && rejoins < 5) {
     rejoins += 1;
     setTimeout(() => guest === mine && join(guestCode), 1500);
   }
@@ -1406,6 +1496,8 @@ function failJoin(text) {
   clearInterval(staleTimer);
   session.remove(ACTIVE_KEY);
   g?.close();
+  stopRejoin();
+  if (snap) leave();
   say(text, true);
 }
 
@@ -1419,9 +1511,10 @@ function leave() {
   session.remove(MATCH_KEY);
   session.remove(BANNED_PIDS_KEY);
   if (role === "host") {
-    stopHostConn();
+    stopHostConn({ type: "bye" });
     H = null;
   } else if (role === "guest") {
+    stopRejoin();
     attemptId++;
     clearTimeout(prefetchTimer);
     prefetch = null;
@@ -1557,6 +1650,11 @@ export function initRace() {
     if (role) wakeLock(true);
     // Back from the background with a channel that died meanwhile.
     if (role === "guest" && guest?.status === "dropped") join(guestCode);
+    else if (role === "guest" && rejoinSince) rejoinNow();
+  });
+  // A host that reloads or closes tells its guests, who then keep asking.
+  window.addEventListener("pagehide", () => {
+    if (role === "host") hostConn?.send({ type: "host-reload" });
   });
   // A reload loses a race in progress; ask first.
   window.addEventListener("beforeunload", (e) => {

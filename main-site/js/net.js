@@ -34,6 +34,20 @@ function peerOptions(iceServers = STUN_SERVERS) {
   return { debug: 0, config: { iceServers } };
 }
 
+// A guest that lost its host keeps asking for the same code: 1.5s, 3s, then
+// every 5s, for two minutes.
+export const REJOIN_FOR_MS = 120000;
+const REJOIN_STEPS_MS = [1500, 3000, 5000];
+export const rejoinDelay = (attempt) => REJOIN_STEPS_MS[Math.min(attempt, REJOIN_STEPS_MS.length - 1)];
+// No state from the host for this long means it is gone.
+export const HOST_SILENT_MS = 6000;
+
+// Host side: may a new link take a seat? A guest back under a stable id that
+// already holds a seat always may (a reload or a dead link not yet noticed).
+export function mayTakeSeat(seated, max, returning) {
+  return returning || seated < max;
+}
+
 const BROKER_ERRORS = new Set(["network", "server-error", "socket-error", "socket-closed", "disconnected"]);
 
 /* ---- codes ---- */
@@ -240,10 +254,11 @@ export class Host extends Connection {
 
     this.peer.on("open", () => this.refreshStatus());
     this.peer.on("connection", (link) => {
-      if (this.maxGuests === 1) {
-        // The newcomer replaces the incumbent.
-        for (const old of [...this.links.values()]) this.drop(old);
-      } else if (this.links.size >= this.maxGuests) {
+      // Only a guest back under its own stable id may pass a full house; the
+      // game replaces its old link once the hello is vetted.
+      const cid = link.metadata?.cid;
+      const returning = typeof cid === "string" && [...this.links.values()].some((old) => old.metadata?.cid === cid);
+      if (!mayTakeSeat(this.links.size, this.maxGuests, returning)) {
         link.on("open", () => {
           link.send({ type: "full" });
           link.close({ flush: true });
@@ -305,9 +320,22 @@ export class Host extends Connection {
     }
   }
 
-  close() {
-    for (const link of [...this.links.values()]) this.drop(link);
-    this.destroyPeer();
+  // `farewell` is told to every guest first, with a flushed close so it
+  // arrives, and the peer lives a moment longer to carry it.
+  close(farewell) {
+    const peer = this.peer;
+    if (farewell && this.links.size > 0 && peer) {
+      this.send(farewell);
+      for (const link of [...this.links.values()]) {
+        this.links.delete(link.peer);
+        link.close({ flush: true });
+      }
+      this.peer = null;
+      setTimeout(() => peer.destroy(), 1000);
+    } else {
+      for (const link of [...this.links.values()]) this.drop(link);
+      this.destroyPeer();
+    }
     this.setStatus("idle");
   }
 }
@@ -349,7 +377,7 @@ export class Guest extends Connection {
     this.peer.on("error", (error) => {
       if (this.status === "connected" && BROKER_ERRORS.has(error?.type)) return;
       this.hangUp();
-      this.setStatus("error", { message: describePeerError(error) });
+      this.setStatus("error", { message: describePeerError(error), type: error?.type });
     });
   }
 
