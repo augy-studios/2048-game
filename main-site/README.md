@@ -9,6 +9,8 @@ CSS and ES modules; no build step.
 | --- | --- |
 | `index.html` | The page: the board, the end of game screen, and the leaderboard, settings, theme and new game dialogs. |
 | `style.css` | The uwuapps theme (copied from `docs/uwuapps-theme.md` unchanged), then the game. |
+| `liquid-glass.css`, `js/glass-page.js` | The liquid glass, copied unchanged from `docs/liquid-glass-spec.md`. |
+| `js/glass.js` | What is liquid glass here. |
 | `sw.js` | Offline support. Precaches the whole page; the update bar asks before a new version takes over. |
 | `js/engine.js` | The rules: sliding, merging, the seeded tile generator, replaying a game. Shared with the API, so a score is only ever worked out one way. |
 | `js/game.js` | The board on the page: drawing and animation, keys and swipes, the win and end screens, and saving the game in progress. |
@@ -29,6 +31,14 @@ Local storage keys all start `uwu2048.`: the theme, the settings, the game in
 progress, the best score, a random client key that ties this browser to its
 own games, and, for races, a random id that keeps a seat across a reload, the
 last code joined, the code hosted and the name used in a race.
+
+## Liquid glass
+
+The dialogs, the chat button and the chat panel are liquid glass, to
+`docs/liquid-glass-spec.md` at the repo root: they bend the page behind them
+in Chromium, and are frosted with lit edges elsewhere. The scores, the board
+and the panels are content, so they stay plain. Graphics Low in Settings
+brings back the plain frosted glass.
 
 ## Playing
 

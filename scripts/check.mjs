@@ -127,7 +127,7 @@ if (contrast(token("tile-super-ink"), token("tile-super")) < 4.5) fail("style.cs
 
 /* ---- 5. no em dashes ---- */
 
-const files = ["index.html", "style.css", "sw.js", "manifest.json", ...readdirSync(join(ROOT, "js")).map((f) => `js/${f}`)];
+const files = ["index.html", "style.css", "liquid-glass.css", "sw.js", "manifest.json", ...readdirSync(join(ROOT, "js")).map((f) => `js/${f}`)];
 for (const file of files) {
   if (read(file).includes("—")) fail(`${file} has an em dash`);
 }
