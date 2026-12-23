@@ -22,7 +22,7 @@
 // progress is saved after every move, so the reload loses nothing.
 // scripts/check.mjs fails if either appears anywhere else.
 
-const VERSION = "2026-12-23.1";
+const VERSION = "2026-12-23.2";
 
 const CACHE = `uwu2048-${VERSION}`;
 // Kept across versions: the font does not change when the site does.
@@ -50,6 +50,7 @@ const ASSETS = [
   "/js/engine.js",
   "/js/game.js",
   "/js/glass.js",
+  "/js/glass-blobs.js",
   "/js/glass-page.js",
   "/js/icons.js",
   "/js/leaderboard.js",

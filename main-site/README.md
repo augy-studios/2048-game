@@ -9,7 +9,7 @@ CSS and ES modules; no build step.
 | --- | --- |
 | `index.html` | The page: the board, the end of game screen, and the leaderboard, settings, theme and new game dialogs. |
 | `style.css` | The uwuapps theme (copied from `docs/uwuapps-theme.md` unchanged), then the game. |
-| `liquid-glass.css`, `js/glass-page.js` | The liquid glass, copied unchanged from `docs/liquid-glass-spec.md`. |
+| `liquid-glass.css`, `js/glass-page.js`, `js/glass-blobs.js` | The liquid glass, copied unchanged from `docs/liquid-glass-spec.md`. |
 | `js/glass.js` | What is liquid glass here. |
 | `sw.js` | Offline support. Precaches the whole page; the update bar asks before a new version takes over. |
 | `js/engine.js` | The rules: sliding, merging, the seeded tile generator, replaying a game. Shared with the API, so a score is only ever worked out one way. |
